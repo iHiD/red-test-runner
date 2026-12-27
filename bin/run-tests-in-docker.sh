@@ -28,3 +28,13 @@ docker run \
     --workdir /opt/test-runner \
     --entrypoint /opt/test-runner/bin/run-tests.sh \
     exercism/red-test-runner
+
+# Test bin/run-program.sh in the same image
+docker run \
+    --rm \
+    --network none \
+    --mount type=bind,src="${PWD}/test",dst=/opt/test-runner/test \
+    --mount type=tmpfs,dst=/tmp \
+    --workdir /opt/test-runner \
+    --entrypoint /opt/test-runner/bin/run-program-tests.sh \
+    exercism/red-test-runner
