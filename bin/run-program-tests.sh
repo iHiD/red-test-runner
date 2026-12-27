@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+
+# Synopsis:
+# Test bin/run-program.sh by running the program in test/program/maze with a
+# stand-in for the caller on the other end of the two named pipes.
+
+# Output:
+# One line per test, and the differences for each test that fails.
+
+# Example:
+# ./bin/run-program-tests.sh
+
+program_dir=$(realpath test/program/maze)
+exit_code=0
+
+# Answers each call with the next argument, or "ok" once they run out.
+answer() {
+    while IFS= read -r line <&3; do
+        echo "${line}" >> "${work_dir}/received"
+        printf '%b\n' "${1:-ok}" >&4
+        [ $# -gt 0 ] && shift
+    done
+}
+
+# Runs the program and compares the calls, the output and the exit code.
+check() {
+    name="$1"
+    expected_calls=$(printf '%b' "$2")
+    expected_output="$3"
+    expected_exit_code="$4"
+    shift 4
+    work_dir=$(mktemp -d)
+    mkfifo "${work_dir}/calls" "${work_dir}/replies"
+
+    # The program opens the calls pipe again for each call, so this end stays
+    # open for reading and writing until the program has ended.
+    exec 3<> "${work_dir}/calls" 4<> "${work_dir}/replies"
+    answer "$@" &
+    answer_pid=$!
+
+    INTEROP_CALLS="${work_dir}/calls" INTEROP_REPLIES="${work_dir}/replies" \
+        bin/run-program.sh "${program_dir}" > "${work_dir}/output" 2>&1
+    actual_exit_code=$?
+
+    kill "${answer_pid}"
+    wait "${answer_pid}" 2> /dev/null
+    exec 3<&- 4>&-
+    calls=$(cat "${work_dir}/received")
+    output=$(cat "${work_dir}/output")
+
+    if [ "${calls}" = "${expected_calls}" ] && [ "${output}" = "${expected_output}" ] && [ "${actual_exit_code}" = "${expected_exit_code}" ]; then
+        echo "${name}: passed"
+    else
+        echo "${name}: failed"
+        echo "calls: expected '${expected_calls}', got '${calls}'"
+        echo "output: expected '${expected_output}', got '${output}'"
+        echo "exit code: expected ${expected_exit_code}, got ${actual_exit_code}"
+        exit_code=1
+    fi
+}
+
+check "calls carry their lines and replies reach the program" \
+    'program_started\t0\nmove\t5\ncan_move\t6\nturn_left\t7' "finished" 3 \
+    'ok' 'ok' 'ok\ttrue' 'ok'
+
+check "a false reply takes the other branch" \
+    'program_started\t0\nmove\t5\ncan_move\t6\nturn_right\t9' "finished" 3 \
+    'ok' 'ok' 'ok\tfalse' 'ok'
+
+check "an error reply stops the program with exit code 1" \
+    'program_started\t0\nmove\t5' "" 1 \
+    'ok' 'error\tYou walked into a wall'
+
+check "a done reply stops the program with exit code 0" \
+    'program_started\t0\nmove\t5' "" 0 \
+    'ok' 'done'
+
+exit ${exit_code}
