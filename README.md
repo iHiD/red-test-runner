@@ -62,6 +62,8 @@ The program's output, error output and exit code are Red's own.
 Red is interpreted here, so the runner has no build script.
 `bin/run-program-tests.sh` tests the script with the program in `test/program/maze`, and `bin/run-tests-in-docker.sh` runs it after the runner's other tests.
 
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
 [exercism]: https://exercism.org
