@@ -62,7 +62,7 @@ The program's output, error output and exit code are Red's own.
 Red is interpreted here, so the runner has no build script.
 `bin/run-program-tests.sh` tests the script with the programs in `test/program`, and `bin/run-tests-in-docker.sh` runs it after the runner's other tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
 
 The script names the runner's own Red files in `INTEROP_SCRIPTS`, and the world's interop layer loads them before it runs `main.red`.
 
@@ -87,6 +87,14 @@ The interop layer already knows the line of every value in `main.red`, so the tr
 - The console is built in debug mode, which prints a line to stdout each time it recycles memory.
   Tracing makes much more garbage, so the recycler is off until the line limit is reached.
 - Under emulation on an Apple Silicon Mac, a traced line takes about 0.45 ms, and 10,000 lines take about 4.5 seconds.
+
+### Prints
+
+With `programs.stdout_per_line`, each `print`, `prin` and `probe` reaches the caller as `@stdout_written`, in place of stdout.
+`program/stdout.red` replaces each of the three on its own, because the console's compiled `probe` calls the native `print` directly.
+The line is the one the tracer in `program/lines.red` is on, so this feature needs line tracing.
+A print inside a function has the function's line, and `print ["got" walk 2]` has its own line once `walk` returns.
+Text written another way, such as with `write`, still goes to stdout, with no line.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
