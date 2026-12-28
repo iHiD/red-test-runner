@@ -3,22 +3,64 @@ Red [
     purpose: "Passes each call of a world's function to the engine, and returns the reply"
 ]
 
+; Every function here starts with [no-trace], so a runner that traces the program sees none of the interop layer.
 interop: context [
     calls: to-red-file get-env "INTEROP_CALLS"
 
     ; Red can't read from a named pipe, so the test runner connects the replies pipe to stdin.
     ; A program's own `input` or `ask` would take a reply, so both give an empty string here.
     read-line: :ask
-    set 'ask func [question [string!]] [prin question copy ""]
-    set 'input does [copy ""]
+    set 'ask func [[no-trace] question [string!]] [prin question copy ""]
+    set 'input func [[no-trace]] [copy ""]
+
+    ; Red 0.6.6 can't keep a file open, so each write opens the pipe again.
+    ; Events wait here until the next call, or until the program ends.
+    pending: make string! 4096
+
+    ; "a<tab>b" becomes "a\tb", so that each field stays on one line of the pipe.
+    escape: func [[no-trace] value /local text] [
+        text: either string? :value [copy value] [form :value]
+        replace/all text "\" "\\"
+        replace/all text tab "\t"
+        replace/all text newline "\n"
+        replace/all text cr "\r"
+        text
+    ]
+
+    ; Sends an event, such as `interop/event "line_started" [7]`, which gets no reply.
+    event: func [[no-trace] name [string!] fields [block!]] [
+        append pending #"@"
+        append pending name
+        foreach field fields [
+            append pending tab
+            append pending escape :field
+        ]
+        append pending newline
+    ]
+
+    flush: func [[no-trace]] [
+        unless empty? pending [
+            write/append calls pending
+            clear pending
+        ]
+    ]
+
+    ; Ends the program with this exit code, once every event has been sent.
+    finish: func [[no-trace] code [integer!]] [
+        flush
+        system-quit/return code
+    ]
+    system-quit: :quit
+    set 'quit func [[no-trace] /return status [integer!]] [finish any [status 0]]
 
     ; Every value in main.red as [position line], filled by `run`.
     slots: copy []
 
-    exec: func [name [string!] line [integer!] args [block!] /local message reply value] [
-        message: rejoin [name tab line]
-        foreach arg args [repend message [tab arg]]
-        write/append calls append message newline
+    exec: func [[no-trace] name [string!] line [integer!] args [block!] /local reply value] [
+        append pending rejoin [name tab line]
+        foreach arg args [repend pending [tab escape :arg]]
+        append pending newline
+        flush
 
         reply: any [read-line "" ""]
         value: either value: find reply tab [
@@ -28,15 +70,15 @@ interop: context [
         ]
         switch/default reply [
             "ok" [value]
-            "done" [quit/return 0]
+            "done" [finish 0]
         ] [
-            quit/return 1
+            finish 1
         ]
     ]
 
     ; Red keeps no line numbers once code is loaded.
     ; So each use of a world's function in main.red is bound to a copy of the function that knows its line.
-    track: func [names [block!] /local taken wrappers name] [
+    track: func [[no-trace] names [block!] /local taken wrappers name] [
         taken: collect [
             foreach [position line] slots [
                 if set-word? position/1 [keep to word! position/1]
@@ -56,7 +98,7 @@ interop: context [
         ]
     ]
 
-    wrap: func [names [block!] line [integer!] /local wrappers spec args] [
+    wrap: func [[no-trace] names [block!] line [integer!] /local wrappers spec args] [
         wrappers: make object! collect [
             foreach name names [keep to set-word! name]
             keep none
@@ -74,7 +116,7 @@ interop: context [
     ]
 
     ; The error's code is a position in main.red, or in the copy of it that a function keeps as its body.
-    line-of: func [code [any-type!] /local matches] [
+    line-of: func [[no-trace] code [any-type!] /local matches] [
         unless any-block? :code [return none]
         foreach [position line] slots [
             if same? position code [return line]
@@ -87,7 +129,20 @@ interop: context [
         if 1 = length? matches [matches/1]
     ]
 
-    run: func [file [file!] /local source code lines stack walk error text line] [
+    ; A runner's scripts may replace these two to trace the program and to send its errors.
+    evaluate: func [[no-trace] code [block!]] [do code]
+
+    report: func [[no-trace] error [error!] /local text line found] [
+        text: form error
+        ; The stack names the interop layer's own functions, so it is left out.
+        if found: find text "^/*** Stack:" [clear found]
+        if error/type = 'syntax [text: first split text newline]
+        if line: line-of error/near [append text rejoin ["^/*** Line : " line]]
+        flush
+        write/append %/dev/stderr append text newline
+    ]
+
+    run: func [[no-trace] file [file!] /local source code lines stack walk error] [
         error: try/all [
             source: read file
             code: transcode source
@@ -115,7 +170,7 @@ interop: context [
                 ]
                 true
             ]
-            walk: func [series [any-block!] lines [block!]] [
+            walk: func [[no-trace] series [any-block!] lines [block!]] [
                 forall series [
                     unless integer? lines/1 [exit]
                     repend slots [series lines/1]
@@ -131,18 +186,20 @@ interop: context [
             unless all [code: find code 'Red  block? code/2] [
                 cause-error 'syntax 'no-header [file]
             ]
-            do skip code 2
+            evaluate skip code 2
             none
         ]
         if error? error [
-            text: form error
-            if error/type = 'syntax [text: first split text newline]
-            if line: line-of error/near [append text rejoin ["^/*** Line : " line]]
-            write/append %/dev/stderr append text newline
-            quit/return 1
+            report error
+            finish 1
         ]
-        quit/return 0
+        finish 0
     ]
+]
+
+; A runner can name its own scripts in INTEROP_SCRIPTS, separated by spaces, to load before main.red.
+foreach script split any [get-env "INTEROP_SCRIPTS" ""] space [
+    unless empty? script [do to-red-file script]
 ]
 
 interop/exec "program_started" 0 []
