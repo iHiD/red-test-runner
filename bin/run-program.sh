@@ -24,9 +24,15 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' >&9
 fi
 
+program_support=$(cd "$(dirname "$0")/../program" && pwd)
+
 cd "$1" || exit 1
+
+# The world's interop layer loads these scripts before main.red.
+# lines.red sends each line of main.red as it runs, with the values it sets.
+export INTEROP_SCRIPTS="${program_support}/lines.red"
 
 exec /usr/local/bin/red run.red < "${INTEROP_REPLIES}"

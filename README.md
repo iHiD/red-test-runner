@@ -60,9 +60,33 @@ The program's library writes each call to the first pipe.
 Red can't read from a named pipe, so the script connects the second pipe to the program's stdin, and the library reads each reply from there.
 The program's output, error output and exit code are Red's own.
 Red is interpreted here, so the runner has no build script.
-`bin/run-program-tests.sh` tests the script with the program in `test/program/maze`, and `bin/run-tests-in-docker.sh` runs it after the runner's other tests.
+`bin/run-program-tests.sh` tests the script with the programs in `test/program`, and `bin/run-tests-in-docker.sh` runs it after the runner's other tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+
+The script names the runner's own Red files in `INTEROP_SCRIPTS`, and the world's interop layer loads them before it runs `main.red`.
+
+### Lines
+
+With `programs.executed_lines`, the program sends `@line_started` before each line of `main.red` runs, and `@variable_changed` after each assignment.
+`program/lines.red` runs `main.red` with Red's own tracer, `do/trace`, which calls it before the interpreter evaluates each value, after each assignment, and as each function starts and ends.
+The interop layer already knows the line of every value in `main.red`, so the tracer can name the line of each value it sees.
+
+- A line is sent when the first value on it runs.
+  It is sent again when it runs again after something else has happened, such as a world call or another line, so `loop 2 [move]` sends its line before each move.
+- A function's body is a copy of the block in `main.red`.
+  `program/lines.red` replaces `func`, `function`, `does` and `has`, so that each copy is matched with its original when the function is made.
+  A body copied somewhere else, as in an object made from another one, is matched with the one block in `main.red` that is equal to it.
+- A function's parameters are sent with its first line.
+  A change made by a function's result, such as `total: walk 2`, is sent with the line that called it, after the function's lines.
+- Values are written as `mold` writes them, cut to 200 characters, such as `4`, `"abc"` and `[1 2]`.
+  An assignment of a function sends nothing.
+- `foreach`, `repeat` and other loops set their words without an assignment, so those words aren't sent.
+- After 10,000 lines the program sends `@lines_stopped` and no more lines or variables.
+- The world's functions and the interop layer start with `[no-trace]`, so the tracer sees none of their code.
+- The console is built in debug mode, which prints a line to stdout each time it recycles memory.
+  Tracing makes much more garbage, so the recycler is off until the line limit is reached.
+- Under emulation on an Apple Silicon Mac, a traced line takes about 0.45 ms, and 10,000 lines take about 4.5 seconds.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Synopsis:
-# Test bin/run-program.sh by running the program in test/program/maze with a
+# Test bin/run-program.sh by running the programs in test/program with a
 # stand-in for the caller on the other end of the two named pipes.
 
 # Output:
@@ -10,7 +10,6 @@
 # Example:
 # ./bin/run-program-tests.sh
 
-program_dir=$(realpath test/program/maze)
 exit_code=0
 
 # Answers each call with the next argument, or "ok" once they run out.
@@ -26,10 +25,11 @@ answer() {
 # Runs the program and compares the calls, the output and the exit code.
 check() {
     name="$1"
-    expected_calls=$(printf '%b' "$2")
-    expected_output="$3"
-    expected_exit_code="$4"
-    shift 4
+    program_dir=$(realpath "test/program/$2")
+    expected_calls=$(printf '%b' "$3")
+    expected_output="$4"
+    expected_exit_code="$5"
+    shift 5
     work_dir=$(mktemp -d)
     mkfifo "${work_dir}/calls" "${work_dir}/replies"
 
@@ -60,20 +60,26 @@ check() {
     fi
 }
 
-check "calls carry their lines and replies reach the program" \
-    '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\nprogram_started\t0\nmove\t5\ncan_move\t6\nturn_left\t7' "finished" 3 \
+launched='@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines'
+
+check "calls carry their lines and replies reach the program" maze \
+    "${launched}"'\nprogram_started\t0\n@line_started\t3\n@line_started\t5\nmove\t5\n@line_started\t6\ncan_move\t6\n@line_started\t7\nturn_left\t7\n@line_started\t11\n@line_started\t12' "finished" 3 \
     'ok' 'ok' 'ok\ttrue' 'ok'
 
-check "a false reply takes the other branch" \
-    '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\nprogram_started\t0\nmove\t5\ncan_move\t6\nturn_right\t9' "finished" 3 \
+check "a false reply takes the other branch" maze \
+    "${launched}"'\nprogram_started\t0\n@line_started\t3\n@line_started\t5\nmove\t5\n@line_started\t6\ncan_move\t6\n@line_started\t9\nturn_right\t9\n@line_started\t11\n@line_started\t12' "finished" 3 \
     'ok' 'ok' 'ok\tfalse' 'ok'
 
-check "an error reply stops the program with exit code 1" \
-    '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\nprogram_started\t0\nmove\t5' "" 1 \
+check "an error reply stops the program with exit code 1" maze \
+    "${launched}"'\nprogram_started\t0\n@line_started\t3\n@line_started\t5\nmove\t5' "" 1 \
     'ok' 'error\tYou walked into a wall'
 
-check "a done reply stops the program with exit code 0" \
-    '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\nprogram_started\t0\nmove\t5' "" 0 \
+check "a done reply stops the program with exit code 0" maze \
+    "${launched}"'\nprogram_started\t0\n@line_started\t3\n@line_started\t5\nmove\t5' "" 0 \
     'ok' 'done'
+
+check "lines report their variables, and a function's lines come before the line that called it" lines \
+    "${launched}"'\nprogram_started\t0\n@line_started\t3\n@line_started\t5\n@line_started\t11\n@line_started\t6\n@variable_changed\t6\tsteps\t2\n@variable_changed\t6\ttaken\t0\n@line_started\t7\nmove\t7\n@variable_changed\t7\ttaken\t1\n@line_started\t7\nmove\t7\n@variable_changed\t7\ttaken\t2\n@line_started\t8\n@variable_changed\t11\ttotal\t2\n@line_started\t12\nturn_left\t12\nturn_left\t12\n@line_started\t13\ncan_move\t13\n@line_started\t13\n@variable_changed\t13\ttotal\t3\n@line_started\t14\n@variable_changed\t14\tname\t"a^-b\\\\c"\n@line_started\t15' "" 3 \
+    'ok' 'ok' 'ok' 'ok' 'ok' 'ok\ttrue'
 
 exit ${exit_code}
